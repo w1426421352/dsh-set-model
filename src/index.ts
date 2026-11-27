@@ -17,7 +17,7 @@ import { setModelTool, listModelsTool, switchPresetTool, listPresetsTool } from 
 import { runJevModelInference, defaultJevManager, JevInferenceManager, probeJevEndpoint } from "./jev.js";
 
 export const name = "dsh-set-model";
-export const inject = ["tools", "llm", "agents", "sessionProjections", "tokenMeter", "agentDefaultModel", "systemPrompt"];
+export const inject = ["tools", "llm", "agents", "subagents", "sessionProjections", "tokenMeter", "agentDefaultModel", "systemPrompt"];
 export { Config, defaultJevManager, JevInferenceManager };
 
 /** Model policy sits between PLAN_POLICY (500) and TEAM_POLICY (600). */
@@ -140,8 +140,27 @@ export function apply(ctx: Context, initialConfig: SetModelLiveConfig) {
 	// enableAgentTools, so the set is rebuilt whenever the live values change.
 	const agentTools = new WeakMap<Agent, Array<() => void>>();
 
+	// DSH 0.2.2 replaced AgentRegistry.roots() with list(); subagent roots are
+	// identified through ctx.subagents.rootOf(). Keep the old path for 0.2.1.
+	const isRootAgent = (agent: Agent): boolean => {
+		const agents = ctx.agents as unknown as { roots?: () => Agent[] };
+		if (typeof agents.roots === "function") return agents.roots().includes(agent);
+		const subagents = (ctx as unknown as { subagents?: { rootOf?: (agent: Agent) => Agent } }).subagents;
+		if (typeof subagents?.rootOf === "function") return subagents.rootOf(agent) === agent;
+		return true;
+	};
+
+	const listRootAgents = (): Agent[] => {
+		const agents = ctx.agents as unknown as { roots?: () => Agent[]; list?: () => Agent[] };
+		if (typeof agents.roots === "function") return agents.roots();
+		if (typeof agents.list !== "function") return [];
+		const subagents = (ctx as unknown as { subagents?: { rootOf?: (agent: Agent) => Agent } }).subagents;
+		const all = agents.list();
+		return typeof subagents?.rootOf === "function" ? all.filter((agent) => subagents.rootOf!(agent) === agent) : all;
+	};
+
 	const registerToolsForAgent = (agent: Agent) => {
-		if (!ctx.agents.roots().includes(agent)) return;
+		if (!isRootAgent(agent)) return;
 		for (const dispose of agentTools.get(agent) ?? []) dispose();
 		agentTools.delete(agent);
 
@@ -157,7 +176,7 @@ export function apply(ctx: Context, initialConfig: SetModelLiveConfig) {
 	};
 
 	const syncTools = () => {
-		for (const root of ctx.agents.roots()) registerToolsForAgent(root);
+		for (const root of listRootAgents()) registerToolsForAgent(root);
 	};
 
 	ctx.on("agent/created", ({ agent }: { agent: Agent }) => {
