@@ -146,8 +146,14 @@ export function apply(ctx: Context, initialConfig: SetModelLiveConfig) {
 		const agents = ctx.agents as unknown as { roots?: () => Agent[] };
 		if (typeof agents.roots === "function") return agents.roots().includes(agent);
 		const subagents = (ctx as unknown as { subagents?: { rootOf?: (agent: Agent) => Agent } }).subagents;
-		if (typeof subagents?.rootOf === "function") return subagents.rootOf(agent) === agent;
-		return true;
+		if (typeof subagents?.rootOf !== "function") return true;
+		try {
+			return subagents.rootOf(agent) === agent;
+		} catch {
+			// A child is briefly visible through agent/created before its runtime
+			// owner is registered; rootOf() throws then. It is not a root yet.
+			return false;
+		}
 	};
 
 	const listRootAgents = (): Agent[] => {
@@ -156,7 +162,14 @@ export function apply(ctx: Context, initialConfig: SetModelLiveConfig) {
 		if (typeof agents.list !== "function") return [];
 		const subagents = (ctx as unknown as { subagents?: { rootOf?: (agent: Agent) => Agent } }).subagents;
 		const all = agents.list();
-		return typeof subagents?.rootOf === "function" ? all.filter((agent) => subagents.rootOf!(agent) === agent) : all;
+		if (typeof subagents?.rootOf !== "function") return all;
+		return all.filter((agent) => {
+			try {
+				return subagents.rootOf!(agent) === agent;
+			} catch {
+				return false;
+			}
+		});
 	};
 
 	const registerToolsForAgent = (agent: Agent) => {
